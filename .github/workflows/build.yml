@@ -1,0 +1,81 @@
+name: Build APK
+
+on:
+  push:
+    paths:
+      - '**.zip'
+      - 'app/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Deteksi ZIP proyek & unzip otomatis
+        run: |
+          set -e
+          ZIP=""
+          if git rev-parse HEAD~1 >/dev/null 2>&1; then
+            ZIP=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- '*.zip' | head -n1 || true)
+          fi
+          if [ -z "$ZIP" ]; then
+            ZIP=$(find . -maxdepth 3 -name '*.zip' -not -path './_proj/*' -not -path './.git/*' | head -n1 || true)
+          fi
+          PROJ="."
+          if [ -n "$ZIP" ]; then
+            echo "ZIP ditemukan: $ZIP"
+            rm -rf _proj && mkdir _proj
+            unzip -q -o "$ZIP" -d _proj
+            S=$(find _proj -maxdepth 3 -name settings.gradle | head -n1 || true)
+            if [ -n "$S" ]; then PROJ=$(dirname "$S"); fi
+          fi
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          echo "Proyek yang dibuild: $PROJ"
+          ls "$PROJ"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Terima lisensi SDK
+        run: yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
+      - name: Buat debug keystore
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkey -v -keystore ~/.android/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build APK release
+        run: gradle -p "$PROJ" :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Rapikan nama APK
+        run: |
+          mkdir -p out
+          cp "$PROJ"/app/build/outputs/apk/release/*.apk out/YSMStudio.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YSMStudio-apk
+          path: out/YSMStudio.apk
+
+      - name: Rilis (unduh APK langsung dari tab Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: YSM Studio build ${{ github.run_number }}
+          files: out/YSMStudio.apk
