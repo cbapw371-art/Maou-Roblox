@@ -19,23 +19,34 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Deteksi ZIP proyek & unzip otomatis
+      - name: Deteksi ZIP proyek (YSM_part1/part2 digabung otomatis) & unzip
         run: |
           set -e
+          PARTS=$(find . -maxdepth 3 -name 'YSM_part*.zip' -not -path './_proj/*' -not -path './.git/*' | sort)
           ZIP=""
-          if git rev-parse HEAD~1 >/dev/null 2>&1; then
-            ZIP=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- '*.zip' | head -n1 || true)
-          fi
-          if [ -z "$ZIP" ]; then
-            ZIP=$(find . -maxdepth 3 -name '*.zip' -not -path './_proj/*' -not -path './.git/*' | head -n1 || true)
+          if [ -z "$PARTS" ]; then
+            # mode lama: satu ZIP proyek (yang baru berubah, atau yang pertama ditemukan)
+            if git rev-parse HEAD~1 >/dev/null 2>&1; then
+              ZIP=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- '*.zip' | head -n1 || true)
+            fi
+            if [ -z "$ZIP" ]; then
+              ZIP=$(find . -maxdepth 3 -name '*.zip' -not -path './_proj/*' -not -path './.git/*' | head -n1 || true)
+            fi
+            PARTS="$ZIP"
           fi
           PROJ="."
-          if [ -n "$ZIP" ]; then
-            echo "ZIP ditemukan: $ZIP"
+          if [ -n "$PARTS" ]; then
             rm -rf _proj && mkdir _proj
-            unzip -q -o "$ZIP" -d _proj
+            for z in $PARTS; do
+              echo "Unzip: $z"
+              unzip -q -o "$z" -d _proj
+            done
             S=$(find _proj -maxdepth 3 -name settings.gradle | head -n1 || true)
             if [ -n "$S" ]; then PROJ=$(dirname "$S"); fi
+          fi
+          if [ -d "$PROJ/app" ] && [ ! -f "$PROJ/app/src/main/assets/maps/clearview.rbxl" ] && echo "$PARTS" | grep -q 'YSM_part'; then
+            echo "::error::Bagian 2 (peta + model AI) belum ada. Unggah YSM_part1.zip DAN YSM_part2.zip bersamaan."
+            exit 1
           fi
           echo "PROJ=$PROJ" >> "$GITHUB_ENV"
           echo "Proyek yang dibuild: $PROJ"
